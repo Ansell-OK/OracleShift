@@ -1,0 +1,35 @@
+version: 1
+provider: github
+max_iterations: 20
+
+budget:
+  warn_at_iteration: 15
+
+check_command: |
+  npx tsc --noEmit && echo "Types OK"
+
+poll_interval_seconds: 300
+
+github:
+  sync: false
+  labels: true
+
+timeline:
+  repo: ansellokafor/oracleshift
+
+success_criteria:
+  - "types compile clean"
+  - "signals log to .canon/execution/"
+  - "misprice score logic verified"
+
+# OracleShift strategy config
+strategy:
+  name: oracleshift
+  type: sentiment-to-signal
+  market: nba-playoffs-2025
+  simulation_mode: true
+  trade_threshold: 60
+  signals:
+    - injury_rss
+    - reddit_sentiment
+    - historical_ats

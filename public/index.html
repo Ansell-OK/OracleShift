@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OracleShift | Live Dashboard</title>
+  <link rel="stylesheet" href="styles.css">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+  <div class="background-effects">
+    <div class="glow glow-1"></div>
+    <div class="glow glow-2"></div>
+  </div>
+
+  <div class="container">
+    <header class="header">
+      <div class="logo">
+        <span class="logo-icon">⚡</span>
+        <h1>OracleShift</h1>
+      </div>
+      <div class="status-badge live">LIVE MODE</div>
+    </header>
+
+    <!-- PORTFOLIO SECTION -->
+    <div class="portfolio-section">
+      <div class="portfolio-header">
+        <h2>Paper Trading Portfolio</h2>
+        <div class="portfolio-balance">
+          <span class="label">Simulated Value:</span>
+          <span class="value" id="portfolio-total">$0.00</span>
+        </div>
+      </div>
+      <div class="positions-grid" id="positions-container">
+        <!-- Positions rendered here -->
+      </div>
+    </div>
+
+    <!-- MAIN STATS -->
+    <div class="stats-row">
+      <div class="stat-card">
+        <h3>Last Updated</h3>
+        <p id="last-updated">Waiting...</p>
+      </div>
+      <div class="stat-card">
+        <h3>Active Markets</h3>
+        <p id="active-markets">0</p>
+      </div>
+      <div class="stat-card">
+        <h3>Signals Fired</h3>
+        <p id="signals-fired" class="highlight">0</p>
+      </div>
+    </div>
+
+    <!-- LIVE CHART -->
+    <div class="chart-section">
+      <div class="section-header">
+        <h2>Misprice Score Trend (24h)</h2>
+      </div>
+      <div class="chart-container">
+        <canvas id="scoreChart"></canvas>
+      </div>
+    </div>
+
+    <!-- LIVE FEED -->
+    <div class="content-section">
+      <div class="section-header">
+        <h2>Live Market Feed</h2>
+      </div>
+      
+      <div id="results-container" class="results-grid"></div>
+    </div>
+  </div>
+
+  <template id="result-card-template">
+    <div class="result-card">
+      <div class="card-header">
+        <h3 class="team-name"></h3>
+        <div class="score-ring"><span class="score-value"></span></div>
+      </div>
+      <div class="signals-grid">
+        <div class="signal-badge injury"><span class="signal-label">Injury</span><span class="signal-val"></span></div>
+        <div class="signal-badge sentiment"><span class="signal-label">Sentiment</span><span class="signal-val"></span></div>
+        <div class="signal-badge choke"><span class="signal-label">ATS Choke</span><span class="signal-val"></span></div>
+        <div class="signal-badge adv-stats"><span class="signal-label">Adv. Stats</span><span class="signal-val"></span></div>
+      </div>
+      <div class="divergence-alert hidden">⚠️ Divergence Detected!</div>
+      <div class="card-footer">
+        <div class="direction-badge"></div>
+        <p class="rationale"></p>
+      </div>
+      <div class="trade-overlay hidden"><span>⚡ TRADE SIGNAL</span></div>
+    </div>
+  </template>
+
+  <template id="position-card-template">
+    <div class="position-card">
+      <div class="pos-team"></div>
+      <div class="pos-details">
+        <span class="pos-shares"></span> shares @ <span class="pos-odds"></span>c
+      </div>
+      <div class="pos-cost">Cost: $<span class="pos-basis"></span></div>
+    </div>
+  </template>
+
+  <script>
+    let scoreChart = null;
+
+    async function fetchData() {
+      try {
+        const [latestRes, historyRes] = await Promise.all([
+          fetch('/api/latest'),
+          fetch('/api/history')
+        ]);
+        const data = await latestRes.json();
+        const history = await historyRes.json();
+        
+        renderDashboard(data);
+        renderPortfolio(data.portfolio);
+        renderChart(history);
+      } catch (err) {
+        console.error('Error fetching data:', err);
+      }
+    }
+
+    function renderPortfolio(portfolio) {
+      if (!portfolio) return;
+      document.getElementById('portfolio-total').innerText = `$${portfolio.totalValue.toFixed(2)}`;
+      
+      const container = document.getElementById('positions-container');
+      container.innerHTML = '';
+      if (portfolio.positions.length === 0) {
+        container.innerHTML = '<p class="empty-pos">No open positions.</p>';
+        return;
+      }
+
+      const template = document.getElementById('position-card-template');
+      portfolio.positions.forEach(pos => {
+        const clone = template.content.cloneNode(true);
+        clone.querySelector('.pos-team').innerText = pos.team;
+        clone.querySelector('.pos-shares').innerText = Math.round(pos.shares);
+        clone.querySelector('.pos-odds').innerText = (pos.buyOdds * 100).toFixed(1);
+        clone.querySelector('.pos-basis').innerText = pos.costBasis.toFixed(2);
+        container.appendChild(clone);
+      });
+    }
+
+    function renderChart(history) {
+      if (!history || history.length === 0) return;
+      
+      const ctx = document.getElementById('scoreChart').getContext('2d');
+      const labels = history.map(h => {
+        const d = new Date(h.timestamp);
+        return `${d.getHours()}:${d.getMinutes().toString().padStart(2, '0')}`;
+      });
+
+      // Group scores by team
+      const teamData = {};
+      history.forEach(log => {
+        log.results.forEach(r => {
+          if (!teamData[r.team]) teamData[r.team] = [];
+          teamData[r.team].push(r.mispriceScore);
+        });
+      });
+
+      const colors = ['#00e5ff', '#ff3366', '#ffcc00', '#00ff99'];
+      const datasets = Object.keys(teamData).map((team, idx) => ({
+        label: team,
+        data: teamData[team],
+        borderColor: colors[idx % colors.length],
+        backgroundColor: colors[idx % colors.length] + '33',
+        borderWidth: 2,
+        tension: 0.3,
+        fill: true
+      }));
+
+      if (scoreChart) {
+        scoreChart.data.labels = labels;
+        scoreChart.data.datasets = datasets;
+        scoreChart.update();
+      } else {
+        scoreChart = new Chart(ctx, {
+          type: 'line',
+          data: { labels, datasets },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+              legend: { labels: { color: '#ccc' } }
+            },
+            scales: {
+              y: { 
+                beginAtZero: true, 
+                max: 100,
+                grid: { color: 'rgba(255,255,255,0.1)' },
+                ticks: { color: '#888' }
+              },
+              x: {
+                grid: { display: false },
+                ticks: { color: '#888' }
+              }
+            }
+          }
+        });
+      }
+    }
+
+    function renderDashboard(data) {
+      if (!data.results || data.results.length === 0) return;
+
+      document.getElementById('last-updated').innerText = new Date(data.timestamp).toLocaleTimeString();
+      document.getElementById('active-markets').innerText = data.results.length / 2;
+      document.getElementById('signals-fired').innerText = data.log ? data.log.tradesSignalled : 0;
+
+      const container = document.getElementById('results-container');
+      container.innerHTML = '';
+      const template = document.getElementById('result-card-template');
+
+      data.results.forEach(res => {
+        const clone = template.content.cloneNode(true);
+        const card = clone.querySelector('.result-card');
+        
+        if (res.shouldTrade) {
+          card.classList.add('signal-active');
+          clone.querySelector('.trade-overlay').classList.remove('hidden');
+        }
+
+        clone.querySelector('.team-name').innerText = res.team;
+        
+        const scoreRing = clone.querySelector('.score-ring');
+        clone.querySelector('.score-value').innerText = res.mispriceScore;
+        if (res.mispriceScore >= 60) scoreRing.classList.add('high');
+        else if (res.mispriceScore >= 40) scoreRing.classList.add('medium');
+        else scoreRing.classList.add('low');
+
+        const injury = res.signals.injury;
+        clone.querySelector('.injury .signal-val').innerText = injury.found ? `${injury.status.toUpperCase()} (${injury.impact})` : 'CLEAR';
+        
+        const sent = res.signals.sentiment;
+        clone.querySelector('.sentiment .signal-val').innerText = `${Math.round(sent.score)} (drift ${Math.round(sent.driftLast2h)})`;
+        
+        const choke = res.signals.choke;
+        clone.querySelector('.choke .signal-val').innerText = choke.meaningful ? `${Math.round(choke.chokeRate * 100)}%` : 'SAFE';
+
+        const adv = res.signals.signalD;
+        clone.querySelector('.adv-stats .signal-val').innerText = adv.isUndervalued ? `UNDERVALUED` : adv.isOvervalued ? `OVERVALUED` : `FAIR`;
+
+        if (res.divergenceDetected) {
+          clone.querySelector('.divergence-alert').classList.remove('hidden');
+        }
+
+        const dirBadge = clone.querySelector('.direction-badge');
+        dirBadge.innerText = res.direction;
+        dirBadge.classList.add(`dir-${res.direction.toLowerCase()}`);
+
+        clone.querySelector('.rationale').innerText = res.rationale;
+        container.appendChild(clone);
+      });
+    }
+
+    fetchData();
+    setInterval(fetchData, 10000);
+  </script>
+</body>
+</html>
